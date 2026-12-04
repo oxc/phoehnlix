@@ -1,4 +1,0 @@
-node_modules
-dist
-# The root .gitignore ignores lockfiles of the Kotlin/JS build; this one belongs in git.
-!package-lock.json

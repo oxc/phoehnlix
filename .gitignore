@@ -1,17 +1,18 @@
-.gradle
-.idea
-/out
-/build
-*/out
-*/build
-*.iml
-*.ipr
-*.iws
+/target
 
-kotlin-js-store
-node_modules
-package-lock.json
+# Local deployment configs contain secrets; config.example.toml is the template.
+/config.toml
+/phoehnlix*.conf
+/phoehnlix*.toml
 
-/phoehnlix.conf
+# Production data and dumps
 /rawdata
+*.sqlite
+*.sqlite-*
+*.sql
+!/src/schema.sql
 
+# IDE and leftovers of the Kotlin version (see the wip branch)
+.idea
+*.iml
+/phoehnlix-frontend
