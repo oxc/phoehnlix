@@ -1,0 +1,16 @@
+# sqlx SQLite URL. Can point at the Kotlin version's database: the schema is the same.
+database = "sqlite:///var/lib/phoehnlix/phoehnlix.sqlite"
+
+# The bridge endpoint. Keep it on the LAN; the bridge sends plain HTTP to port 80.
+bridge_listen = "0.0.0.0:80"
+
+# The web app. Publish it through a reverse proxy that adds TLS.
+app_listen = "127.0.0.1:8080"
+
+# The URL users open. Passkeys are bound to its host name: changing it later means
+# registering new passkeys. For local development: "http://localhost:5173".
+public_url = "https://phoehnlix.example.org"
+
+# Time zone the Kotlin version ran in, used to compute ages from birthdays.
+# The stored data matches UTC.
+birthday_utc_offset = "+00:00"
