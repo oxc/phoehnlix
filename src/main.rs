@@ -71,8 +71,14 @@ async fn serve(config: Config, db: Db) -> Result<()> {
         config.public_url
     );
 
+    // SIGTERM matters in a container: as PID 1 without a handler the process would ignore it.
     let shutdown = || async {
-        let _ = tokio::signal::ctrl_c().await;
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("cannot install the SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
     };
     tokio::try_join!(
         axum::serve(bridge, phoehnlix::bridge::router(db)).with_graceful_shutdown(shutdown()),

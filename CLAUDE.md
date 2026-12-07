@@ -21,7 +21,10 @@ cargo run -- --config config.toml users                # list users and passkey 
 cargo run -- --config config.toml invite <user-id>     # registration link (7 days); `invite --new` creates a user
 PHOEHNLIX_TEST_DB=phoehnlix.sqlite cargo test --test golden -- --nocapture   # compare with a real database
 cd frontend && npm run dev                             # Vite on :5173, proxies /api to 127.0.0.1:8080
+docker build -t phoehnlix:rust . && docker save phoehnlix:rust -o target/phoehnlix_rust.tar   # image for zilux
 ```
+
+Production runs as a Proxmox OCI container on zilux (static binary on distroless, config at `/etc/phoehnlix/config.toml`, SQLite in `/var/lib/phoehnlix`). haproxy on connlux sends `phoehnlix.obeliks.de` to the app port and the scale's `bridge1.soehnle.de` to the bridge port. The process is PID 1 there, so it must keep handling SIGTERM.
 
 For frontend development, run the backend with `public_url = "http://localhost:5173"`.
 

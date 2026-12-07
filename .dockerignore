@@ -1,0 +1,9 @@
+# Only the sources go into the build; never configs, data or dumps (secrets, personal data).
+*
+!Cargo.toml
+!Cargo.lock
+!src
+!tests
+!frontend
+frontend/node_modules
+frontend/dist
