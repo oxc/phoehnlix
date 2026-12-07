@@ -1,6 +1,6 @@
 // Helpers shared by the charts: width tracking, nice axis ticks, nearest-row lookup.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
 export const DAY = 86_400_000;
 /** A longer pause between readings breaks a line instead of bridging it. */
@@ -81,4 +81,128 @@ export function timeTicks(x0: number, x1: number, max: number): { t: number; lab
     }
   }
   return candidates;
+}
+
+/** Selections narrower than this (px) count as a tap or a wobble, not a span. */
+const DRAG_THRESHOLD = 8;
+
+interface SpanGestureOptions {
+  /** The plot's horizontal extent (px, relative to the chart) and the times at its ends. */
+  left: number;
+  right: number;
+  x0: number;
+  x1: number;
+  /** Shows the tooltip for the time under the pointer. */
+  onHover: (t: number | null) => void;
+  /** A new time span chosen on the chart: dragged over, pinched or wheel-zoomed. */
+  onSpan?: (from: number, to: number) => void;
+}
+
+/**
+ * Pointer handling shared by the charts: hovering shows values, dragging over the plot selects
+ * a span, two fingers (or a trackpad pinch, Ctrl + wheel) zoom and pan around the pointer.
+ * Returns the selection band (px) while dragging, and handlers for the chart's container.
+ */
+export function useSpanGestures(containerRef: RefObject<HTMLDivElement | null>, options: SpanGestureOptions) {
+  const latest = useRef(options);
+  latest.current = options;
+  const [band, setBand] = useState<[number, number] | null>(null);
+  // Pointer positions (px) and, for a drag, where it started.
+  const pointers = useRef(new Map<number, number>());
+  const drag = useRef<{ id: number; start: number; selecting: boolean } | null>(null);
+  const pinch = useRef<{ ta: number; tb: number; a: number; b: number } | null>(null);
+
+  const localX = (clientX: number) => clientX - containerRef.current!.getBoundingClientRect().left;
+  const timeAt = (x: number) => {
+    const { left, right, x0, x1 } = latest.current;
+    return x0 + ((x - left) / (right - left)) * (x1 - x0);
+  };
+  const clamp = (x: number) => Math.min(Math.max(x, latest.current.left), latest.current.right);
+
+  // Wheel listeners must be non-passive to keep the page from zooming; React's are passive.
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const onWheel = (e: WheelEvent) => {
+      const { onSpan, x0, x1 } = latest.current;
+      // A plain wheel scrolls the page; only a pinch (reported with ctrlKey) or Ctrl + wheel zooms.
+      if (!e.ctrlKey || !onSpan) return;
+      e.preventDefault();
+      const t = timeAt(clamp(localX(e.clientX)));
+      const factor = Math.exp(Math.max(-1, Math.min(1, e.deltaY * 0.01)));
+      onSpan(t - (t - x0) * factor, t + (x1 - t) * factor);
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  });
+
+  const startPinch = () => {
+    const [a, b] = [...pointers.current.values()].sort((p, q) => p - q);
+    pinch.current = { a, b, ta: timeAt(a), tb: timeAt(b) };
+    drag.current = null;
+    setBand(null);
+    latest.current.onHover(null);
+  };
+
+  const handlers = {
+    onPointerDown(e: ReactPointerEvent) {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      const x = localX(e.clientX);
+      pointers.current.set(e.pointerId, x);
+      // Keeps a drag going outside the chart; some synthetic pointers cannot be captured.
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* the drag then ends at the chart's edge */
+      }
+      if (pointers.current.size === 2 && latest.current.onSpan) return startPinch();
+      if (pointers.current.size === 1) drag.current = { id: e.pointerId, start: clamp(x), selecting: false };
+      latest.current.onHover(timeAt(x));
+    },
+    onPointerMove(e: ReactPointerEvent) {
+      const x = localX(e.clientX);
+      if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, x);
+      const p = pinch.current;
+      if (p) {
+        const [a, b] = [...pointers.current.values()].sort((m, n) => m - n);
+        if (b - a < 20) return;
+        // Keep the two times that were under the fingers under them: zoom and pan in one.
+        const { left, right } = latest.current;
+        const perPx = (p.tb - p.ta) / (b - a);
+        const from = p.ta - (a - left) * perPx;
+        latest.current.onSpan?.(from, from + (right - left) * perPx);
+        return;
+      }
+      const d = drag.current;
+      if (d && d.id === e.pointerId && latest.current.onSpan) {
+        if (!d.selecting && Math.abs(x - d.start) > DRAG_THRESHOLD) {
+          d.selecting = true;
+          latest.current.onHover(null);
+        }
+        if (d.selecting) return setBand([d.start, clamp(x)]);
+      }
+      latest.current.onHover(timeAt(x));
+    },
+    onPointerUp(e: ReactPointerEvent) {
+      const d = drag.current;
+      if (d?.selecting && d.id === e.pointerId) {
+        const end = clamp(localX(e.clientX));
+        const [a, b] = [Math.min(d.start, end), Math.max(d.start, end)];
+        latest.current.onSpan?.(timeAt(a), timeAt(b));
+        latest.current.onHover(null);
+      }
+      handlers.onPointerCancel(e);
+    },
+    onPointerCancel(e: ReactPointerEvent) {
+      pointers.current.delete(e.pointerId);
+      if (pointers.current.size < 2) pinch.current = null;
+      if (drag.current?.id === e.pointerId || pointers.current.size === 0) drag.current = null;
+      setBand(null);
+    },
+    onPointerLeave(e: ReactPointerEvent) {
+      if (e.pointerType === "mouse" && !drag.current) latest.current.onHover(null);
+    },
+  };
+
+  return { band, handlers };
 }

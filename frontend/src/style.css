@@ -441,7 +441,80 @@ input[type="radio"] {
 }
 
 .ranges {
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+/* The dates on screen, between zoom buttons; the dates open the span dialog. */
+.span-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.span-bar button {
+  border: none;
+  background: none;
+  padding: 0.2rem 0.6rem;
+  color: var(--text-secondary);
+}
+
+.span-bar button:not(:disabled):hover {
+  background: var(--grid);
+  color: var(--text-primary);
+}
+
+.span-bar .span-label {
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.span-bar .zoom {
+  width: 2rem;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.chart .selection {
+  fill: var(--accent);
+  fill-opacity: 0.15;
+  stroke: var(--accent);
+  stroke-width: 1;
+}
+
+.span-dialog {
+  width: min(24rem, calc(100vw - 2rem));
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.25);
+}
+
+.span-dialog::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+.span-dialog h2 {
+  margin: 0;
+}
+
+.span-fields {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.span-fields label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
 .graph-foot {
@@ -542,6 +615,27 @@ label.check {
   background: #e6e6e6;
   color: #666;
   font-family: Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* The old chart had no such bar; here it joins the gray area like a chart header. */
+.graph.nostalgia .span-bar {
+  margin: 0;
+  background: #e6e6e6;
+}
+
+.graph.nostalgia .span-bar button {
+  color: #666;
+}
+
+.graph.nostalgia .span-bar button:not(:disabled):hover {
+  background: rgb(0 0 0 / 0.08);
+  color: #333;
+}
+
+.nostalgia-chart .selection {
+  fill: #626262;
+  fill-opacity: 0.15;
+  stroke: #626262;
 }
 
 .nostalgia-chart.chart-empty {

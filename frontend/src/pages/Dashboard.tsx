@@ -17,6 +17,7 @@ import { METRICS, metricColor, type Metric, type MetricKey } from "../metrics";
 import { NostalgiaChart } from "../NostalgiaChart";
 import { OverviewChart } from "../OverviewChart";
 import { aggregate, AGGREGATION_LABEL, AGGREGATION_SPAN, nostalgiaBuckets, type Aggregation } from "../series";
+import { SpanDialog, type Span } from "../SpanDialog";
 
 const RANGES: { label: string; days: number | null; aggregation: Aggregation; nostalgiaPoints: number }[] = [
   { label: "Woche", days: 7, aggregation: "day", nostalgiaPoints: 7 },
@@ -26,11 +27,29 @@ const RANGES: { label: string; days: number | null; aggregation: Aggregation; no
   { label: "Alle", days: null, aggregation: "month", nostalgiaPoints: 13 },
 ];
 
+/** The range tab for a span picked in the dialog or on the chart. */
+const CUSTOM = "Eigener";
+/** The narrowest span one can zoom into. */
+const MIN_SPAN = DAY;
+
+/** Aggregation and nostalgia points for a custom span, matching the presets of similar length. */
+function customRange(span: Span) {
+  const days = (span.to - span.from) / DAY;
+  return {
+    label: CUSTOM,
+    days,
+    aggregation: (days <= 45 ? "day" : days <= 400 ? "week" : "month") as Aggregation,
+    nostalgiaPoints: days <= 10 ? 7 : days <= 45 ? 10 : 13,
+  };
+}
+
 type View = "overview" | "nostalgia";
 
 interface Settings {
   view: View;
   range: string;
+  /** The span of the CUSTOM range (ms). */
+  custom: Span | null;
   visible: MetricKey[];
   smooth: boolean;
 }
@@ -40,6 +59,7 @@ const SETTINGS_KEY = "phoehnlix.dashboard";
 const DEFAULTS: Settings = {
   view: "overview",
   range: "3 Mon.",
+  custom: null,
   visible: METRICS.filter((m) => m.key !== "metabolicRate").map((m) => m.key),
   smooth: true,
 };
@@ -63,6 +83,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
   const [reloads, setReloads] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const [undo, setUndo] = useState<{ message: string; run: () => Promise<void> } | null>(null);
+  const [picking, setPicking] = useState(false);
 
   const update = (change: Partial<Settings>) =>
     setSettings((s) => {
@@ -71,7 +92,8 @@ export function Dashboard({ profile }: { profile: Profile }) {
       return next;
     });
 
-  const range = RANGES.find((r) => r.label === settings.range) ?? RANGES[2];
+  const custom = settings.range === CUSTOM ? settings.custom : null;
+  const range = custom ? customRange(custom) : (RANGES.find((r) => r.label === settings.range) ?? RANGES[2]);
   const visible = useMemo(() => new Set(settings.visible), [settings.visible]);
   const toggle = (key: MetricKey) =>
     update({ visible: visible.has(key) ? settings.visible.filter((k) => k !== key) : [...settings.visible, key] });
@@ -119,12 +141,41 @@ export function Dashboard({ profile }: { profile: Profile }) {
     withUndo(`${describe(m)} gelöscht.`, () => deleteMeasurement(m.id), () => restoreMeasurement(m.id));
 
   // Fixed per range selection and reload, so the x axis does not move.
-  const now = useMemo(() => Date.now(), [range, all]);
-  const from = range.days === null ? undefined : now - range.days * DAY;
+  const now = useMemo(() => Date.now(), [settings.range, all]);
+  const from = custom ? custom.from : range.days === null ? undefined : now - range.days * DAY;
+  const to = custom ? custom.to : from === undefined ? undefined : now;
   const measurements = useMemo(
-    () => (all ?? []).filter((m) => from === undefined || Date.parse(m.timestamp) >= from),
-    [all, from],
+    () =>
+      (all ?? []).filter((m) => {
+        const t = Date.parse(m.timestamp);
+        return (from === undefined || t >= from) && (to === undefined || t <= to);
+      }),
+    [all, from, to],
   );
+
+  // What zooming can reach: from the first reading until now.
+  const bounds: Span = useMemo(
+    () => ({ from: all?.length ? Math.min(Date.parse(all[0].timestamp), now - MIN_SPAN) : now - MIN_SPAN, to: now }),
+    [all, now],
+  );
+  // The span on screen, for the span bar and the zoom buttons ("Alle": first to last reading).
+  const shown: Span = {
+    from: from ?? bounds.from,
+    to: to ?? (all?.length ? Date.parse(all[all.length - 1].timestamp) : now),
+  };
+
+  /** Shows a span picked on the chart or zoomed to, kept within the readings and at least a day long. */
+  const showSpan = (a: number, b: number) => {
+    const width = Math.max(b - a, MIN_SPAN);
+    if (width >= bounds.to - bounds.from) return update({ range: "Alle" });
+    const center = Math.min(Math.max((a + b) / 2, bounds.from + width / 2), bounds.to - width / 2);
+    update({ range: CUSTOM, custom: { from: center - width / 2, to: center + width / 2 } });
+  };
+  const zoom = (factor: number) => {
+    const center = (shown.from + shown.to) / 2;
+    const half = ((shown.to - shown.from) * factor) / 2;
+    showSpan(center - half, center + half);
+  };
 
   const aggregation: Aggregation = settings.smooth ? range.aggregation : "none";
   const readings = useMemo(() => aggregate(measurements, "none"), [measurements]);
@@ -180,7 +231,36 @@ export function Dashboard({ profile }: { profile: Profile }) {
               {r.label}
             </button>
           ))}
+          <button aria-pressed={custom !== null} aria-haspopup="dialog" onClick={() => setPicking(true)}>
+            {CUSTOM} …
+          </button>
         </div>
+
+        {all !== null && all.length > 0 && (
+          <div className="span-bar">
+            <button
+              className="zoom"
+              aria-label="Herauszoomen"
+              title="Herauszoomen"
+              disabled={settings.range === "Alle"}
+              onClick={() => zoom(2)}
+            >
+              −
+            </button>
+            <button className="span-label" title="Zeitraum wählen" aria-haspopup="dialog" onClick={() => setPicking(true)}>
+              {formatDate(shown.from)} – {formatDate(shown.to)}
+            </button>
+            <button
+              className="zoom"
+              aria-label="Hineinzoomen"
+              title="Hineinzoomen"
+              disabled={shown.to - shown.from <= MIN_SPAN}
+              onClick={() => zoom(0.5)}
+            >
+              +
+            </button>
+          </div>
+        )}
 
         {all === null ? (
           <div className="chart chart-empty">Lade …</div>
@@ -188,8 +268,9 @@ export function Dashboard({ profile }: { profile: Profile }) {
           <NostalgiaChart
             rows={nostalgiaRows}
             visible={visible}
-            to={from === undefined ? undefined : now}
+            to={to}
             targetWeight={profile.targetWeight}
+            onSpan={showSpan}
           />
         ) : (
           <OverviewChart
@@ -198,8 +279,9 @@ export function Dashboard({ profile }: { profile: Profile }) {
             visible={visible}
             gap={Math.max(GAP, 2.5 * AGGREGATION_SPAN[aggregation])}
             from={from}
-            to={from === undefined ? undefined : now}
+            to={to}
             targetWeight={profile.targetWeight}
+            onSpan={showSpan}
           />
         )}
 
@@ -312,6 +394,15 @@ export function Dashboard({ profile }: { profile: Profile }) {
             </button>
           )}
         </section>
+      )}
+
+      {picking && (
+        <SpanDialog
+          span={shown}
+          bounds={bounds}
+          onApply={(span) => update({ range: CUSTOM, custom: span })}
+          onClose={() => setPicking(false)}
+        />
       )}
 
       {undo && (

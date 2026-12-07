@@ -4,7 +4,7 @@
 // lines on different axes cannot be compared by position.
 
 import { useMemo, useState } from "react";
-import { DAY, nearest, niceTicks, timeTicks, useWidth } from "./chartKit";
+import { DAY, nearest, niceTicks, timeTicks, useSpanGestures, useWidth } from "./chartKit";
 import { chartjsSplinePath, type Pt } from "./curves";
 import { formatNumber } from "./format";
 import { METRICS, type MetricKey } from "./metrics";
@@ -27,9 +27,11 @@ interface Props {
   visible: Set<MetricKey>;
   to?: number;
   targetWeight: number | null;
+  /** Called with a span picked on the chart (dragged over, pinched, Ctrl + wheel). */
+  onSpan?: (from: number, to: number) => void;
 }
 
-export function NostalgiaChart({ rows, visible, to, targetWeight }: Props) {
+export function NostalgiaChart({ rows, visible, to, targetWeight, onSpan }: Props) {
   const [containerRef, width] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
   const shown = METRICS.filter((m) => visible.has(m.key) && rows.some((r) => r.values[m.key] !== null));
@@ -84,6 +86,15 @@ export function NostalgiaChart({ rows, visible, to, targetWeight }: Props) {
     return { axes, rightAxes, left, right, top, bottom, times, x0, x1, sx, scales, xTicks };
   }, [rows, shown.map((m) => m.key).join(), to, width, targetWeight]);
 
+  const { band, handlers } = useSpanGestures(containerRef, {
+    left: layout?.left ?? 0,
+    right: layout?.right ?? 1,
+    x0: layout?.x0 ?? 0,
+    x1: layout?.x1 ?? 1,
+    onHover: (t) => setHover(t === null || !layout ? null : nearest(layout.times, t)),
+    onSpan,
+  });
+
   if (!layout || shown.length === 0) {
     return (
       <div ref={containerRef} className="chart nostalgia-chart chart-empty">
@@ -92,12 +103,8 @@ export function NostalgiaChart({ rows, visible, to, targetWeight }: Props) {
     );
   }
 
-  const { axes, rightAxes, left, right, top, bottom, times, x0, x1, sx, scales, xTicks } = layout;
+  const { axes, rightAxes, left, right, top, bottom, times, x1, sx, scales, xTicks } = layout;
   const hovered = hover === null ? null : rows[hover];
-  const pick = (clientX: number) => {
-    const x = clientX - containerRef.current!.getBoundingClientRect().left;
-    setHover(nearest(times, x0 + ((x - left) / (right - left)) * (x1 - x0)));
-  };
 
   return (
     <div ref={containerRef} className="chart nostalgia-chart">
@@ -106,9 +113,7 @@ export function NostalgiaChart({ rows, visible, to, targetWeight }: Props) {
         height={HEIGHT}
         role="img"
         aria-label="Verlauf im Stil der alten App; die Messungen stehen auch in der Tabelle darunter"
-        onPointerMove={(e) => pick(e.clientX)}
-        onPointerDown={(e) => pick(e.clientX)}
-        onPointerLeave={() => setHover(null)}
+        {...handlers}
       >
         {/* Chart.js drew horizontal grid lines for the kg axis only, vertical ones for time. */}
         {xTicks.map(({ t, label }) => (
@@ -169,6 +174,15 @@ export function NostalgiaChart({ rows, visible, to, targetWeight }: Props) {
             </g>
           );
         })}
+        {band && (
+          <rect
+            className="selection"
+            x={Math.min(...band)}
+            width={Math.abs(band[1] - band[0])}
+            y={top}
+            height={bottom - top}
+          />
+        )}
       </svg>
       {hovered && (
         <div

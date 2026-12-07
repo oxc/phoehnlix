@@ -3,7 +3,7 @@
 // (monotone curve, no overshoot); the single readings show as faint dots behind them.
 
 import { useMemo, useState } from "react";
-import { DAY, GAP, nearest, niceTicks, timeTicks, useWidth } from "./chartKit";
+import { DAY, GAP, nearest, niceTicks, timeTicks, useSpanGestures, useWidth } from "./chartKit";
 import { monotonePath, type Pt } from "./curves";
 import { formatNumber } from "./format";
 import { metric, metricColor, type MetricKey } from "./metrics";
@@ -42,9 +42,11 @@ interface Props {
   from?: number;
   to?: number;
   targetWeight: number | null;
+  /** Called with a span picked on the chart (dragged over, pinched, Ctrl + wheel). */
+  onSpan?: (from: number, to: number) => void;
 }
 
-export function OverviewChart({ rows, readings, visible, gap = GAP, from, to, targetWeight }: Props) {
+export function OverviewChart({ rows, readings, visible, gap = GAP, from, to, targetWeight, onSpan }: Props) {
   const [containerRef, width] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
 
@@ -85,6 +87,15 @@ export function OverviewChart({ rows, readings, visible, gap = GAP, from, to, ta
     return { times, x0, x1, sx, plotWidth, panels, height, xTicks };
   }, [rows, readings, visible, from, to, width, targetWeight]);
 
+  const { band, handlers } = useSpanGestures(containerRef, {
+    left: MARGIN.left,
+    right: MARGIN.left + (layout?.plotWidth ?? 1),
+    x0: layout?.x0 ?? 0,
+    x1: layout?.x1 ?? 1,
+    onHover: (t) => setHover(t === null || !layout ? null : nearest(layout.times, t)),
+    onSpan,
+  });
+
   if (!layout || layout.panels.length === 0) {
     return (
       <div ref={containerRef} className="chart chart-empty">
@@ -93,15 +104,10 @@ export function OverviewChart({ rows, readings, visible, gap = GAP, from, to, ta
     );
   }
 
-  const { times, x0, x1, sx, plotWidth, panels, height, xTicks } = layout;
+  const { sx, plotWidth, panels, height, xTicks } = layout;
   const right = MARGIN.left + plotWidth;
   const showDots = plotWidth / rows.length > 14;
   const hovered = hover === null ? null : rows[hover];
-
-  const pick = (clientX: number) => {
-    const x = clientX - containerRef.current!.getBoundingClientRect().left;
-    setHover(nearest(times, x0 + ((x - MARGIN.left) / plotWidth) * (x1 - x0)));
-  };
 
   return (
     <div ref={containerRef} className="chart overview">
@@ -110,9 +116,7 @@ export function OverviewChart({ rows, readings, visible, gap = GAP, from, to, ta
         height={height}
         role="img"
         aria-label="Verlauf aller gewählten Werte; die Messungen stehen auch in der Tabelle darunter"
-        onPointerMove={(e) => pick(e.clientX)}
-        onPointerDown={(e) => pick(e.clientX)}
-        onPointerLeave={() => setHover(null)}
+        {...handlers}
       >
         {panels.map((panel) => {
           // Direct labels at the right end of each line, pushed apart where they would collide.
@@ -178,6 +182,15 @@ export function OverviewChart({ rows, readings, visible, gap = GAP, from, to, ta
             {label}
           </text>
         ))}
+        {band && (
+          <rect
+            className="selection"
+            x={Math.min(...band)}
+            width={Math.abs(band[1] - band[0])}
+            y={panels[0].top}
+            height={panels[panels.length - 1].bottom - panels[0].top}
+          />
+        )}
         {hovered && (
           <g>
             <line
