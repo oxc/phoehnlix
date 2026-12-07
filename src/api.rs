@@ -15,7 +15,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::app::AppState;
 use crate::auth::CurrentUser;
-use crate::bia::{ActivityLevel, Sex};
+use crate::bia::{self, ActivityLevel, Sex};
 use crate::db::{Profile, format_timestamp, parse_timestamp};
 use crate::error::{ApiError, ApiResult};
 
@@ -118,22 +118,32 @@ pub struct MeasurementJson {
     pub body_mass_index: Option<f64>,
     /// kcal per day
     pub metabolic_rate: Option<f64>,
+    /// The body composition (fat, water, muscle, kcal) is physically impossible, most likely
+    /// from bad contact with the electrodes; the weight is still fine. See `bia::plausible`.
+    pub implausible: bool,
 }
 
-const MEASUREMENT_COLUMNS: &str =
-    "id, \"timestamp\", weight, body_fat, body_water, muscle_mass, bmi, metabolic_rate";
+const MEASUREMENT_COLUMNS: &str = "id, \"timestamp\", weight, body_fat, body_water, muscle_mass, bmi, metabolic_rate, imp50, imp5";
 
 impl MeasurementJson {
     fn from_row(row: &SqliteRow) -> Result<Self> {
+        let body_fat_percent = row.try_get("body_fat")?;
+        let body_water_percent = row.try_get("body_water")?;
         Ok(MeasurementJson {
             id: row.try_get("id")?,
             timestamp: parse_timestamp(row.try_get("timestamp")?)?,
             weight: row.try_get("weight")?,
-            body_fat_percent: row.try_get("body_fat")?,
-            body_water_percent: row.try_get("body_water")?,
+            body_fat_percent,
+            body_water_percent,
             muscle_mass_percent: row.try_get("muscle_mass")?,
             body_mass_index: row.try_get("bmi")?,
             metabolic_rate: row.try_get("metabolic_rate")?,
+            implausible: !bia::plausible(
+                row.try_get("imp50")?,
+                row.try_get("imp5")?,
+                body_fat_percent,
+                body_water_percent,
+            ),
         })
     }
 }

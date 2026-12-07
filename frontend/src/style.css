@@ -436,6 +436,17 @@ input[type="radio"] {
   top: 0;
 }
 
+/* Body composition of a reading with bad electrode contact: shown, but marked as doubtful. */
+span.implausible {
+  color: var(--text-secondary);
+  cursor: help;
+}
+
+.bullet.implausible .circle {
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+
 .bullet:hover .circle {
   filter: brightness(1.08);
 }

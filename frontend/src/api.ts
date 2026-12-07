@@ -33,6 +33,8 @@ export interface Measurement {
   muscleMassPercent: number | null;
   bodyMassIndex: number | null;
   metabolicRate: number | null;
+  /** Fat, water, muscle and kcal are physically impossible (bad electrode contact). */
+  implausible: boolean;
 }
 
 export interface Passkey {

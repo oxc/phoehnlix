@@ -13,7 +13,7 @@ import {
 import { DAY, GAP } from "../chartKit";
 import { formatDate, formatDateTime, formatNumber } from "../format";
 import { Menu } from "../Menu";
-import { METRICS, metricColor, type Metric, type MetricKey } from "../metrics";
+import { BIA_KEYS, forChart, IMPLAUSIBLE_HINT, METRICS, metricColor, type Metric, type MetricKey } from "../metrics";
 import { NostalgiaChart } from "../NostalgiaChart";
 import { OverviewChart } from "../OverviewChart";
 import { aggregate, AGGREGATION_LABEL, AGGREGATION_SPAN, nostalgiaBuckets, type Aggregation } from "../series";
@@ -178,14 +178,16 @@ export function Dashboard({ profile }: { profile: Profile }) {
   };
 
   const aggregation: Aggregation = settings.smooth ? range.aggregation : "none";
-  const readings = useMemo(() => aggregate(measurements, "none"), [measurements]);
+  // Implausible body composition stays out of lines and means; the table shows it in parentheses.
+  const charted = useMemo(() => measurements.map(forChart), [measurements]);
+  const readings = useMemo(() => aggregate(charted, "none"), [charted]);
   const rows = useMemo(
-    () => (aggregation === "none" ? readings : aggregate(measurements, aggregation)),
-    [measurements, readings, aggregation],
+    () => (aggregation === "none" ? readings : aggregate(charted, aggregation)),
+    [charted, readings, aggregation],
   );
   const nostalgiaRows = useMemo(
-    () => nostalgiaBuckets(measurements, range.nostalgiaPoints),
-    [measurements, range],
+    () => nostalgiaBuckets(charted, range.nostalgiaPoints),
+    [charted, range],
   );
 
   const latest = all?.[all.length - 1];
@@ -217,6 +219,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
                 key={m.key}
                 metric={m}
                 value={latest[m.key]}
+                implausible={latest.implausible && BIA_KEYS.has(m.key)}
                 on={visible.has(m.key)}
                 color={nostalgia ? m.nostalgiaColor : metricColor(m.key)}
                 onToggle={() => toggle(m.key)}
@@ -359,12 +362,17 @@ export function Dashboard({ profile }: { profile: Profile }) {
                   .map((m) => (
                   <tr key={m.id}>
                     <td>{formatDateTime(m.timestamp)}</td>
-                    <td className="num">{formatNumber(m.weight)}</td>
-                    <td className="num">{formatNumber(m.bodyFatPercent)}</td>
-                    <td className="num">{formatNumber(m.bodyWaterPercent)}</td>
-                    <td className="num">{formatNumber(m.muscleMassPercent)}</td>
-                    <td className="num">{formatNumber(m.bodyMassIndex)}</td>
-                    <td className="num">{formatNumber(m.metabolicRate, 0)}</td>
+                    {METRICS.map(({ key, digits }) => (
+                      <td key={key} className="num">
+                        {m.implausible && BIA_KEYS.has(key) ? (
+                          <span className="implausible" title={IMPLAUSIBLE_HINT}>
+                            ({formatNumber(m[key], digits)})
+                          </span>
+                        ) : (
+                          formatNumber(m[key], digits)
+                        )}
+                      </td>
+                    ))}
                     <td className="row-menu">
                       <Menu
                         label={`Aktionen für die Messung vom ${formatDateTime(m.timestamp)}`}
@@ -426,20 +434,22 @@ export function Dashboard({ profile }: { profile: Profile }) {
 function Bullet(props: {
   metric: Metric;
   value: number | null;
+  implausible: boolean;
   on: boolean;
   color: string;
   onToggle: () => void;
 }) {
-  const { metric, value, on } = props;
+  const { metric, value, on, implausible } = props;
+  const action = on ? `${metric.label} ausblenden` : `${metric.label} einblenden`;
   return (
     <button
-      className="bullet"
+      className={`bullet${implausible ? " implausible" : ""}`}
       aria-pressed={on}
-      title={on ? `${metric.label} ausblenden` : `${metric.label} einblenden`}
+      title={implausible ? `${action}. ${IMPLAUSIBLE_HINT}` : action}
       onClick={props.onToggle}
     >
       <span className="circle" style={on ? { background: props.color } : undefined}>
-        {formatNumber(value, metric.digits)}
+        {implausible ? `(${formatNumber(value, metric.digits)})` : formatNumber(value, metric.digits)}
         {metric.shortUnit && <sup className={metric.shortUnit.length > 2 ? "own-line" : undefined}>{metric.shortUnit}</sup>}
       </span>
       <span className="caption">{metric.label}</span>

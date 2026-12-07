@@ -33,3 +33,21 @@ export const METRICS: Metric[] = [
 export const metric = (key: MetricKey) => METRICS.find((m) => m.key === key)!;
 export const metricColor = (key: MetricKey) => `var(--metric-${key})`;
 export const valueOf = (m: Measurement, key: MetricKey) => m[key];
+
+/** The values computed from the impedance; meaningless when a reading is `implausible`. */
+export const BIA_KEYS: ReadonlySet<MetricKey> = new Set([
+  "bodyFatPercent",
+  "bodyWaterPercent",
+  "muscleMassPercent",
+  "metabolicRate",
+]);
+
+export const IMPLAUSIBLE_HINT =
+  "Unplausibel, wahrscheinlich schlechter Kontakt zu den Elektroden (z. B. mit Socken gemessen). " +
+  "Nicht im Diagramm; das Gewicht stimmt.";
+
+/** The reading as the charts use it: without the body composition of an implausible reading. */
+export function forChart(m: Measurement): Measurement {
+  if (!m.implausible) return m;
+  return { ...m, bodyFatPercent: null, bodyWaterPercent: null, muscleMassPercent: null, metabolicRate: null };
+}

@@ -245,6 +245,7 @@ async fn measurements_and_manual_assignment() {
     // Same values as Measurements row 3087 of the real database
     assert_eq!(claimed["bodyFatPercent"], 32.5);
     assert_eq!(claimed["metabolicRate"], 1921.5);
+    assert_eq!(claimed["implausible"], false);
 
     let (status, _, _) = app
         .call("POST", "/api/measurements/3/assign", cookie, None)

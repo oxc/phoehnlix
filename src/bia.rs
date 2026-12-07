@@ -159,6 +159,25 @@ pub fn age(birthday: NaiveDate, at: DateTime<Utc>, zone: FixedOffset) -> f64 {
     round_to_digits(days as f64 / 365.0, 3)
 }
 
+/// Whether a reading's body composition can be trusted. Bad contact with the electrodes
+/// (socks, one foot, dry or wet soles) gives impedances that the formulas turn into impossible
+/// results, such as 1 % fat or 108 % water. On good readings the 5 kHz impedance is 1.10–1.19
+/// times the 50 kHz one; the bounds below leave a wide margin. Missing values count as fine.
+pub fn plausible(
+    imp50: Option<f64>,
+    imp5: Option<f64>,
+    body_fat_percent: Option<f64>,
+    body_water_percent: Option<f64>,
+) -> bool {
+    let ratio_ok = match (imp50, imp5) {
+        (Some(imp50), Some(imp5)) if imp50 > 0.0 => (1.05..=1.30).contains(&(imp5 / imp50)),
+        _ => true,
+    };
+    ratio_ok
+        && body_fat_percent.is_none_or(|fat| (3.0..=50.0).contains(&fat))
+        && body_water_percent.is_none_or(|water| (40.0..=75.0).contains(&water))
+}
+
 /// Rounds like Kotlin's `(x * 10^digits).roundToLong() / 10^digits`, i.e. Java's
 /// `Math.round`: halves round up (towards positive infinity), unlike `f64::round`.
 pub fn round_to_digits(x: f64, digits: i32) -> f64 {
@@ -176,6 +195,25 @@ pub fn round_to_digits(x: f64, digits: i32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plausibility() {
+        // Ordinary readings of both profiles
+        assert!(plausible(Some(461.0), Some(535.0), Some(20.2), Some(57.0)));
+        assert!(plausible(Some(594.3), Some(674.5), Some(32.5), Some(47.9)));
+        // Without impedance there is nothing to judge
+        assert!(plausible(None, None, None, None));
+        // Test readings of April 2020: impossible results, or a 5 kHz value equal to the 50 kHz one
+        assert!(!plausible(Some(191.1), Some(234.2), Some(0.7), Some(108.1)));
+        assert!(!plausible(Some(366.9), Some(367.4), Some(11.6), Some(68.4)));
+        // High impedance read as 59 % fat
+        assert!(!plausible(
+            Some(1043.4),
+            Some(1087.8),
+            Some(59.2),
+            Some(37.0)
+        ));
+    }
 
     #[test]
     fn java_rounding() {
