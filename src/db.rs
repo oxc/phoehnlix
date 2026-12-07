@@ -120,6 +120,7 @@ impl Db {
             .execute(&pool)
             .await
             .context("cannot create schema")?;
+        add_deleted_at(&pool).await?;
         Ok(Db { pool, zone })
     }
 
@@ -210,7 +211,7 @@ impl Db {
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query(
             "SELECT \"timestamp\", weight, imp50, imp5 FROM Measurements \
-             WHERE id = ? AND profile_id IS NULL",
+             WHERE id = ? AND profile_id IS NULL AND deleted_at IS NULL",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -233,12 +234,13 @@ impl Db {
     /// Returns false if the measurement does not exist or belongs to another profile.
     pub async fn unassign_measurement(&self, id: i64, profile_id: i64) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
-        let owned: Option<i64> =
-            sqlx::query_scalar("SELECT id FROM Measurements WHERE id = ? AND profile_id = ?")
-                .bind(id)
-                .bind(profile_id)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let owned: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM Measurements WHERE id = ? AND profile_id = ? AND deleted_at IS NULL",
+        )
+        .bind(id)
+        .bind(profile_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         if owned.is_none() {
             return Ok(false);
         }
@@ -274,6 +276,24 @@ async fn store_assignment(
     .bind(id)
     .execute(&mut *conn)
     .await?;
+    Ok(())
+}
+
+/// Readings are deleted by setting `deleted_at` (same format as `timestamp`), so they can be
+/// restored and a resent reading still counts as a duplicate. The Kotlin version's Exposed
+/// schema lacks the column; it ignores it.
+async fn add_deleted_at(pool: &SqlitePool) -> Result<()> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT count(*) > 0 FROM pragma_table_info('Measurements') WHERE name = 'deleted_at'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !exists {
+        sqlx::query("ALTER TABLE Measurements ADD COLUMN deleted_at TEXT NULL")
+            .execute(pool)
+            .await
+            .context("cannot add Measurements.deleted_at")?;
+    }
     Ok(())
 }
 
@@ -314,7 +334,7 @@ async fn find_matching_profile(
         let profile = Profile::from_row(row)?;
         let weights: Vec<f64> = sqlx::query_scalar(
             "SELECT weight FROM Measurements WHERE profile_id = ? AND \"timestamp\" <= ? \
-             ORDER BY \"timestamp\" DESC LIMIT ?",
+             AND deleted_at IS NULL ORDER BY \"timestamp\" DESC LIMIT ?",
         )
         .bind(profile.id)
         .bind(&timestamp)

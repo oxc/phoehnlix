@@ -112,8 +112,9 @@ export function getMeasurements(from?: Date): Promise<Measurement[]> {
 export const getUnassigned = () => request<Measurement[]>("GET", "/measurements/unassigned");
 export const assign = (id: number) => request<void>("POST", `/measurements/${id}/assign`);
 export const unassign = (id: number) => request<void>("POST", `/measurements/${id}/unassign`);
-/** Only for unassigned readings. */
+/** One's own readings and unassigned ones on one's scales; undo with `restoreMeasurement`. */
 export const deleteMeasurement = (id: number) => request<void>("DELETE", `/measurements/${id}`);
+export const restoreMeasurement = (id: number) => request<void>("POST", `/measurements/${id}/restore`);
 
 export const logout = () => request<void>("POST", "/auth/logout");
 export const getPasskeys = () => request<Passkey[]>("GET", "/auth/passkeys");

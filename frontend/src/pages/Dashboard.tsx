@@ -5,12 +5,14 @@ import {
   describeError,
   getMeasurements,
   getUnassigned,
+  restoreMeasurement,
   unassign,
   type Measurement,
   type Profile,
 } from "../api";
 import { DAY, GAP } from "../chartKit";
 import { formatDate, formatDateTime, formatNumber } from "../format";
+import { Menu } from "../Menu";
 import { METRICS, metricColor, type Metric, type MetricKey } from "../metrics";
 import { NostalgiaChart } from "../NostalgiaChart";
 import { OverviewChart } from "../OverviewChart";
@@ -60,6 +62,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
   const [error, setError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const [showAll, setShowAll] = useState(false);
+  const [undo, setUndo] = useState<{ message: string; run: () => Promise<void> } | null>(null);
 
   const update = (change: Partial<Settings>) =>
     setSettings((s) => {
@@ -97,6 +100,23 @@ export function Dashboard({ profile }: { profile: Profile }) {
       setError(describeError(e));
     }
   };
+
+  /** Runs `action` and offers to revert it for a while, instead of asking beforehand. */
+  const withUndo = (message: string, action: () => Promise<void>, revert: () => Promise<void>) =>
+    act(async () => {
+      await action();
+      setUndo({ message, run: revert });
+    });
+
+  useEffect(() => {
+    if (!undo) return;
+    const timer = setTimeout(() => setUndo(null), 10_000);
+    return () => clearTimeout(timer);
+  }, [undo]);
+
+  const describe = (m: Measurement) => `Messung vom ${formatDateTime(m.timestamp)} (${formatNumber(m.weight)} kg)`;
+  const remove = (m: Measurement) =>
+    withUndo(`${describe(m)} gelöscht.`, () => deleteMeasurement(m.id), () => restoreMeasurement(m.id));
 
   // Fixed per range selection and reload, so the x axis does not move.
   const now = useMemo(() => Date.now(), [range, all]);
@@ -223,15 +243,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
                 <strong>{formatNumber(m.weight)} kg</strong>
                 <div className="actions">
                   <button onClick={() => act(() => assign(m.id))}>Das war ich</button>
-                  <button
-                    title="Keine Person, z. B. ein Koffer"
-                    onClick={() => {
-                      const what = `${formatDateTime(m.timestamp)} (${formatNumber(m.weight)} kg)`;
-                      if (confirm(`Messung vom ${what} löschen?`)) {
-                        act(() => deleteMeasurement(m.id));
-                      }
-                    }}
-                  >
+                  <button title="Keine Person, z. B. ein Koffer" onClick={() => remove(m)}>
                     Löschen
                   </button>
                 </div>
@@ -271,18 +283,23 @@ export function Dashboard({ profile }: { profile: Profile }) {
                     <td className="num">{formatNumber(m.muscleMassPercent)}</td>
                     <td className="num">{formatNumber(m.bodyMassIndex)}</td>
                     <td className="num">{formatNumber(m.metabolicRate, 0)}</td>
-                    <td>
-                      <button
-                        className="small"
-                        title="Jemand anderes stand auf der Waage"
-                        onClick={() => {
-                          if (confirm(`Messung vom ${formatDateTime(m.timestamp)} war nicht von dir?`)) {
-                            act(() => unassign(m.id));
-                          }
-                        }}
-                      >
-                        Nicht ich
-                      </button>
+                    <td className="row-menu">
+                      <Menu
+                        label={`Aktionen für die Messung vom ${formatDateTime(m.timestamp)}`}
+                        items={[
+                          {
+                            // Someone else stood on the scale: the reading stays, without owner.
+                            label: "Nicht ich",
+                            onSelect: () =>
+                              withUndo(
+                                `${describe(m)} ist jetzt ohne Zuordnung.`,
+                                () => unassign(m.id),
+                                () => assign(m.id),
+                              ),
+                          },
+                          { label: "Löschen", danger: true, onSelect: () => remove(m) },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -295,6 +312,21 @@ export function Dashboard({ profile }: { profile: Profile }) {
             </button>
           )}
         </section>
+      )}
+
+      {undo && (
+        <div className="undo" role="status">
+          <span>{undo.message}</span>
+          <button
+            onClick={() => {
+              const { run } = undo;
+              setUndo(null);
+              act(run);
+            }}
+          >
+            Rückgängig
+          </button>
+        </div>
       )}
     </main>
   );

@@ -268,11 +268,7 @@ async fn measurements_and_manual_assignment() {
         .await;
     assert_eq!(body[0]["id"], 3);
 
-    // Only unassigned readings on one's own scales can be deleted.
-    let (status, _, _) = app
-        .call("DELETE", "/api/measurements/1", cookie, None)
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "assigned");
+    // Unassigned readings on one's own scales can be deleted, other people's cannot.
     let (status, _, _) = app
         .call("DELETE", "/api/measurements/3", Some(&other_cookie), None)
         .await;
@@ -287,6 +283,68 @@ async fn measurements_and_manual_assignment() {
     assert_eq!(body, json!([]));
     let (_, _, body) = app.call("GET", "/api/measurements", cookie, None).await;
     assert_eq!(body.as_array().unwrap().len(), 2, "assigned ones are kept");
+
+    // One's own readings can be deleted directly, without unassigning them first.
+    let (status, _, _) = app
+        .call("DELETE", "/api/measurements/1", Some(&other_cookie), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "not theirs");
+    let (status, _, _) = app
+        .call("DELETE", "/api/measurements/1", cookie, None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, _, body) = app.call("GET", "/api/measurements", cookie, None).await;
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    assert_ne!(body[0]["id"], 1);
+    let (_, _, body) = app
+        .call("GET", "/api/measurements/unassigned", cookie, None)
+        .await;
+    assert_eq!(body, json!([]), "deleted, not unassigned");
+    let (status, _, _) = app
+        .call("POST", "/api/measurements/1/unassign", cookie, None)
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "deleted readings cannot be unassigned"
+    );
+
+    // Deleting only marks the reading; it can be restored.
+    let (status, _, _) = app
+        .call(
+            "POST",
+            "/api/measurements/1/restore",
+            Some(&other_cookie),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "not theirs");
+    let (status, _, _) = app
+        .call("POST", "/api/measurements/1/restore", cookie, None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = app
+        .call("POST", "/api/measurements/1/restore", cookie, None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "not deleted");
+    let (_, _, body) = app.call("GET", "/api/measurements", cookie, None).await;
+    assert_eq!(body.as_array().unwrap().len(), 2);
+    assert_eq!(body[0]["id"], 1, "back, with its values");
+    assert_eq!(body[0]["weight"], 65.0);
+
+    // The deleted unassigned reading can be restored too, but not claimed while deleted.
+    let (status, _, _) = app
+        .call("POST", "/api/measurements/3/assign", cookie, None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = app
+        .call("POST", "/api/measurements/3/restore", cookie, None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, _, body) = app
+        .call("GET", "/api/measurements/unassigned", cookie, None)
+        .await;
+    assert_eq!(body[0]["id"], 3);
 }
 
 #[tokio::test]

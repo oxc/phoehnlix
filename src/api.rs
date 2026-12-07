@@ -26,7 +26,8 @@ pub fn routes() -> Router<AppState> {
         .route("/measurements/unassigned", get(unassigned_measurements))
         .route("/measurements/{id}/assign", post(assign))
         .route("/measurements/{id}/unassign", post(unassign))
-        .route("/measurements/{id}", delete(delete_unassigned))
+        .route("/measurements/{id}", delete(delete_measurement))
+        .route("/measurements/{id}/restore", post(restore_measurement))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -161,7 +162,7 @@ async fn measurements(
     // with milliseconds would be excluded; at one-second resolution this does not matter.
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {MEASUREMENT_COLUMNS} FROM Measurements WHERE profile_id = ? \
-         AND \"timestamp\" >= ? AND \"timestamp\" <= ? ORDER BY \"timestamp\""
+         AND deleted_at IS NULL AND \"timestamp\" >= ? AND \"timestamp\" <= ? ORDER BY \"timestamp\""
     )))
     .bind(user.user_id)
     .bind(range.from.map(format_timestamp).unwrap_or_default())
@@ -183,7 +184,7 @@ async fn unassigned_measurements(
 ) -> ApiResult<Json<Vec<MeasurementJson>>> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {MEASUREMENT_COLUMNS} FROM Measurements WHERE profile_id IS NULL \
-         AND scale_id IN (SELECT scale_id FROM ProfileScales WHERE profile_id = ?) \
+         AND deleted_at IS NULL AND scale_id IN (SELECT scale_id FROM ProfileScales WHERE profile_id = ?) \
          ORDER BY \"timestamp\" DESC LIMIT 100"
     )))
     .bind(user.user_id)
@@ -204,7 +205,7 @@ async fn assign(
         .await?
         .ok_or_else(|| ApiError::Conflict("fill in your profile first".into()))?;
     let on_my_scale: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM Measurements WHERE id = ? \
+        "SELECT id FROM Measurements WHERE id = ? AND deleted_at IS NULL \
          AND scale_id IN (SELECT scale_id FROM ProfileScales WHERE profile_id = ?)",
     )
     .bind(id)
@@ -229,24 +230,52 @@ async fn unassign(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Deletes an unassigned reading from one of the user's scales, e.g. a bag that was weighed.
-/// Assigned readings cannot be deleted: unassign them first.
-async fn delete_unassigned(
+/// Readings the user may delete and restore: their own, and unassigned ones on their scales.
+const DELETABLE: &str = "(profile_id = ? OR (profile_id IS NULL \
+    AND scale_id IN (SELECT scale_id FROM ProfileScales WHERE profile_id = ?)))";
+
+/// Marks a reading as deleted, e.g. a faulty one, or a bag that was weighed. It can be
+/// restored; other people's readings stay untouched.
+async fn delete_measurement(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
-    let deleted = sqlx::query(
-        "DELETE FROM Measurements WHERE id = ? AND profile_id IS NULL \
-         AND scale_id IN (SELECT scale_id FROM ProfileScales WHERE profile_id = ?)",
-    )
+    let deleted = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE Measurements SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL \
+         AND {DELETABLE}"
+    )))
+    .bind(format_timestamp(Utc::now()))
     .bind(id)
+    .bind(user.user_id)
     .bind(user.user_id)
     .execute(state.db.pool())
     .await?;
     if deleted.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
-    tracing::info!(id, user_id = user.user_id, "deleted unassigned measurement");
+    tracing::info!(id, user_id = user.user_id, "deleted measurement");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Undoes `delete_measurement`.
+async fn restore_measurement(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    let restored = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE Measurements SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL \
+         AND {DELETABLE}"
+    )))
+    .bind(id)
+    .bind(user.user_id)
+    .bind(user.user_id)
+    .execute(state.db.pool())
+    .await?;
+    if restored.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    tracing::info!(id, user_id = user.user_id, "restored measurement");
     Ok(StatusCode::NO_CONTENT)
 }
