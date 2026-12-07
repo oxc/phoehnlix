@@ -6,9 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Phoehnlix is a self-hosted replacement backend for Soehnle "Web Connect" body-composition scales (the vendor cloud is gone). The scale's bridge sends readings over HTTP. Phoehnlix stores them, calculates BIA body-composition values (fat, water, muscle, BMI, metabolic rate) for the matching user profile, and shows them in a web dashboard.
 
-A single Rust binary (axum, sqlx/SQLite) with an embedded TypeScript React frontend. It replaces the original Kotlin/Ktor implementation, which lives on the `wip` branch and still runs in production until the switch-over. Read the Kotlin originals with `git show wip:<path>`, e.g. `wip:phoehnlix-dataservice/src/main/kotlin/de/esotechnik/phoehnlix/dataservice/WebConnectProtocol.kt` or `wip:phoehnlix-apiservice/src/main/kotlin/de/esotechnik/phoehnlix/apiservice/bia.kt`.
-
-Plan: (1) bridge endpoint ✔, (2) REST API with passkey login ✔, (3) frontend ✔, (4) run side by side with the Kotlin version on zilux, then switch.
+A single Rust binary (axum, sqlx/SQLite) with an embedded TypeScript React frontend. It replaces the original Kotlin/Ktor implementation, which is kept on the `wip` branch. Read the Kotlin originals with `git show wip:<path>`, e.g. `wip:phoehnlix-dataservice/src/main/kotlin/de/esotechnik/phoehnlix/dataservice/WebConnectProtocol.kt` or `wip:phoehnlix-apiservice/src/main/kotlin/de/esotechnik/phoehnlix/apiservice/bia.kt`.
 
 ## Commands
 
