@@ -1,19 +1,35 @@
 import type { Measurement } from "./api";
 
+export type MetricKey =
+  | "weight"
+  | "bodyFatPercent"
+  | "bodyWaterPercent"
+  | "muscleMassPercent"
+  | "bodyMassIndex"
+  | "metabolicRate";
+
 export interface Metric {
-  key: "weight" | "bodyFatPercent" | "bodyWaterPercent" | "muscleMassPercent" | "bodyMassIndex" | "metabolicRate";
+  key: MetricKey;
   label: string;
+  /** Unit in text and tables. */
   unit: string;
+  /** Unit in the round value badges. */
+  shortUnit: string;
   digits: number;
+  /** The original Soehnle app's color, used by the Nostalgia view. */
+  nostalgiaColor: string;
 }
 
+// The modern colors are the CSS variables --metric-<key> in style.css (light and dark).
 export const METRICS: Metric[] = [
-  { key: "weight", label: "Gewicht", unit: "kg", digits: 1 },
-  { key: "bodyFatPercent", label: "Fett", unit: "%", digits: 1 },
-  { key: "bodyWaterPercent", label: "Wasser", unit: "%", digits: 1 },
-  { key: "muscleMassPercent", label: "Muskel", unit: "%", digits: 1 },
-  { key: "bodyMassIndex", label: "BMI", unit: "", digits: 1 },
-  { key: "metabolicRate", label: "kcal", unit: "kcal/Tag", digits: 0 },
+  { key: "weight", label: "Gewicht", unit: "kg", shortUnit: "kg", digits: 1, nostalgiaColor: "#cd2129" },
+  { key: "bodyFatPercent", label: "Fett", unit: "%", shortUnit: "%", digits: 1, nostalgiaColor: "#faa21e" },
+  { key: "bodyWaterPercent", label: "Wasser", unit: "%", shortUnit: "%", digits: 1, nostalgiaColor: "#2395cb" },
+  { key: "muscleMassPercent", label: "Muskel", unit: "%", shortUnit: "%", digits: 1, nostalgiaColor: "#a408a4" },
+  { key: "bodyMassIndex", label: "BMI", unit: "", shortUnit: "", digits: 1, nostalgiaColor: "#76b525" },
+  { key: "metabolicRate", label: "Kalorien", unit: "kcal/Tag", shortUnit: "kcal", digits: 0, nostalgiaColor: "#51a97e" },
 ];
 
-export const valueOf = (m: Measurement, metric: Metric) => m[metric.key];
+export const metric = (key: MetricKey) => METRICS.find((m) => m.key === key)!;
+export const metricColor = (key: MetricKey) => `var(--metric-${key})`;
+export const valueOf = (m: Measurement, key: MetricKey) => m[key];

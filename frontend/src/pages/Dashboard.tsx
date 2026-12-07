@@ -9,52 +9,85 @@ import {
   type Measurement,
   type Profile,
 } from "../api";
-import { Chart } from "../Chart";
-import { formatDateTime, formatNumber } from "../format";
-import { METRICS, valueOf, type Metric } from "../metrics";
+import { DAY, GAP } from "../chartKit";
+import { formatDate, formatDateTime, formatNumber } from "../format";
+import { METRICS, metricColor, type Metric, type MetricKey } from "../metrics";
+import { NostalgiaChart } from "../NostalgiaChart";
+import { OverviewChart } from "../OverviewChart";
+import { aggregate, AGGREGATION_LABEL, AGGREGATION_SPAN, nostalgiaBuckets, type Aggregation } from "../series";
 
-const RANGES = [
-  { label: "Woche", days: 7 },
-  { label: "Monat", days: 31 },
-  { label: "3 Mon.", days: 92 },
-  { label: "Jahr", days: 365 },
-  { label: "Alle", days: null },
-] as const;
+const RANGES: { label: string; days: number | null; aggregation: Aggregation; nostalgiaPoints: number }[] = [
+  { label: "Woche", days: 7, aggregation: "day", nostalgiaPoints: 7 },
+  { label: "Monat", days: 31, aggregation: "day", nostalgiaPoints: 10 },
+  { label: "3 Mon.", days: 92, aggregation: "week", nostalgiaPoints: 13 },
+  { label: "Jahr", days: 365, aggregation: "week", nostalgiaPoints: 13 },
+  { label: "Alle", days: null, aggregation: "month", nostalgiaPoints: 13 },
+];
 
-type Range = (typeof RANGES)[number];
+type View = "overview" | "nostalgia";
 
-/** The table shows the newest rows; the chart covers the whole range. */
+interface Settings {
+  view: View;
+  range: string;
+  visible: MetricKey[];
+  smooth: boolean;
+}
+
+const SETTINGS_KEY = "phoehnlix.dashboard";
+// The old app's default: everything but the calories.
+const DEFAULTS: Settings = {
+  view: "overview",
+  range: "3 Mon.",
+  visible: METRICS.filter((m) => m.key !== "metabolicRate").map((m) => m.key),
+  smooth: true,
+};
+
+function loadSettings(): Settings {
+  try {
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") };
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+/** The table shows the newest rows of the range. */
 const TABLE_ROWS = 30;
 
 export function Dashboard({ profile }: { profile: Profile }) {
-  const [range, setRange] = useState<Range>(RANGES[2]);
-  const [metric, setMetric] = useState<Metric>(METRICS[0]);
-  const [measurements, setMeasurements] = useState<Measurement[] | null>(null);
+  const [settings, setSettings] = useState(loadSettings);
+  const [all, setAll] = useState<Measurement[] | null>(null);
   const [unassigned, setUnassigned] = useState<Measurement[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const [showAll, setShowAll] = useState(false);
 
-  // Fixed per range selection, so the x axis does not move while the data loads.
-  const from = useMemo(
-    () => (range.days === null ? undefined : new Date(Date.now() - range.days * 86_400_000)),
-    [range, reloads],
-  );
+  const update = (change: Partial<Settings>) =>
+    setSettings((s) => {
+      const next = { ...s, ...change };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+      return next;
+    });
 
+  const range = RANGES.find((r) => r.label === settings.range) ?? RANGES[2];
+  const visible = useMemo(() => new Set(settings.visible), [settings.visible]);
+  const toggle = (key: MetricKey) =>
+    update({ visible: visible.has(key) ? settings.visible.filter((k) => k !== key) : [...settings.visible, key] });
+
+  // All readings at once (a few hundred kB after years of daily use); ranges filter locally.
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    Promise.all([getMeasurements(from), getUnassigned()])
+    Promise.all([getMeasurements(), getUnassigned()])
       .then(([m, u]) => {
         if (cancelled) return;
-        setMeasurements(m);
+        setAll(m);
         setUnassigned(u);
       })
       .catch((e) => !cancelled && setError(describeError(e)));
     return () => {
       cancelled = true;
     };
-  }, [from]);
+  }, [reloads]);
 
   const act = async (action: () => Promise<void>) => {
     try {
@@ -65,68 +98,113 @@ export function Dashboard({ profile }: { profile: Profile }) {
     }
   };
 
-  const points = useMemo(
-    () =>
-      (measurements ?? []).flatMap((m) => {
-        const v = valueOf(m, metric);
-        return v === null ? [] : [{ t: Date.parse(m.timestamp), v }];
-      }),
-    [measurements, metric],
+  // Fixed per range selection and reload, so the x axis does not move.
+  const now = useMemo(() => Date.now(), [range, all]);
+  const from = range.days === null ? undefined : now - range.days * DAY;
+  const measurements = useMemo(
+    () => (all ?? []).filter((m) => from === undefined || Date.parse(m.timestamp) >= from),
+    [all, from],
   );
 
-  const latest = measurements?.[measurements.length - 1];
-  const first = measurements?.[0];
+  const aggregation: Aggregation = settings.smooth ? range.aggregation : "none";
+  const readings = useMemo(() => aggregate(measurements, "none"), [measurements]);
+  const rows = useMemo(
+    () => (aggregation === "none" ? readings : aggregate(measurements, aggregation)),
+    [measurements, readings, aggregation],
+  );
+  const nostalgiaRows = useMemo(
+    () => nostalgiaBuckets(measurements, range.nostalgiaPoints),
+    [measurements, range],
+  );
+
+  const latest = all?.[all.length - 1];
+  const first = measurements[0];
+  const last = measurements[measurements.length - 1];
+  const nostalgia = settings.view === "nostalgia";
 
   return (
     <main>
       {error && <p className="error">{error}</p>}
 
-      {latest && (
-        <section className="tiles">
-          <Tile label="Gewicht" value={latest.weight} unit="kg" change={first && latest.weight - first.weight} />
-          <Tile label="Fett" value={latest.bodyFatPercent} unit="%" />
-          <Tile label="Wasser" value={latest.bodyWaterPercent} unit="%" />
-          <Tile label="Muskel" value={latest.muscleMassPercent} unit="%" />
-        </section>
-      )}
-
-      <section className="card">
-        <div className="controls">
-          <div className="segmented" role="group" aria-label="Zeitraum">
-            {RANGES.map((r) => (
-              <button key={r.label} aria-pressed={r === range} onClick={() => setRange(r)}>
-                {r.label}
-              </button>
-            ))}
-          </div>
-          <div className="segmented" role="group" aria-label="Wert">
-            {METRICS.map((m) => (
-              <button key={m.key} aria-pressed={m === metric} onClick={() => setMetric(m)}>
-                {m.label}
-              </button>
-            ))}
+      <section className={`card graph${nostalgia ? " nostalgia" : ""}`}>
+        <div className="graph-head">
+          <h2>{latest ? `Ihre Messwerte vom ${formatDate(latest.timestamp)}` : "Noch keine Messungen"}</h2>
+          <div className="segmented view-switch" role="group" aria-label="Darstellung">
+            <button aria-pressed={!nostalgia} onClick={() => update({ view: "overview" })}>
+              Übersicht
+            </button>
+            <button aria-pressed={nostalgia} onClick={() => update({ view: "nostalgia" })}>
+              Nostalgie
+            </button>
           </div>
         </div>
-        <h2>
-          {metric.label}
-          {metric.unit && <span className="muted"> in {metric.unit}</span>}
-        </h2>
-        {measurements === null ? (
+
+        {latest && (
+          <div className="bullets" role="group" aria-label="Werte im Diagramm">
+            {METRICS.map((m) => (
+              <Bullet
+                key={m.key}
+                metric={m}
+                value={latest[m.key]}
+                on={visible.has(m.key)}
+                color={nostalgia ? m.nostalgiaColor : metricColor(m.key)}
+                onToggle={() => toggle(m.key)}
+              />
+            ))}
+          </div>
+        )}
+
+        <div className="segmented ranges" role="group" aria-label="Zeitraum">
+          {RANGES.map((r) => (
+            <button key={r.label} aria-pressed={r === range} onClick={() => update({ range: r.label })}>
+              {r.label}
+            </button>
+          ))}
+        </div>
+
+        {all === null ? (
           <div className="chart chart-empty">Lade …</div>
+        ) : nostalgia ? (
+          <NostalgiaChart
+            rows={nostalgiaRows}
+            visible={visible}
+            to={from === undefined ? undefined : now}
+            targetWeight={profile.targetWeight}
+          />
         ) : (
-          <Chart
-            points={points}
-            unit={metric.unit}
-            digits={metric.digits}
-            from={from?.getTime()}
-            to={from ? Date.now() : undefined}
-            reference={
-              metric.key === "weight" && profile.targetWeight !== null
-                ? { value: profile.targetWeight, label: `Ziel ${formatNumber(profile.targetWeight)} kg` }
-                : undefined
-            }
+          <OverviewChart
+            rows={rows}
+            readings={aggregation === "none" ? undefined : readings}
+            visible={visible}
+            gap={Math.max(GAP, 2.5 * AGGREGATION_SPAN[aggregation])}
+            from={from}
+            to={from === undefined ? undefined : now}
+            targetWeight={profile.targetWeight}
           />
         )}
+
+        <div className="graph-foot">
+          {!nostalgia && (
+            <label className="check">
+              <input type="checkbox" checked={settings.smooth} onChange={(e) => update({ smooth: e.target.checked })} />
+              Glätten
+            </label>
+          )}
+          <span className="muted">
+            {nostalgia
+              ? `Linien durch ${range.nostalgiaPoints} Mittelwerte, wie in der alten App`
+              : aggregation === "none"
+                ? "Linien durch alle Messungen"
+                : `Linien: ${AGGREGATION_LABEL[aggregation]} · Punkte: einzelne Messungen`}
+            {first && last && first !== last && (
+              <>
+                {" · Gewicht im Zeitraum "}
+                {last.weight - first.weight >= 0 ? "+" : "−"}
+                {formatNumber(Math.abs(last.weight - first.weight))} kg
+              </>
+            )}
+          </span>
+        </div>
       </section>
 
       {unassigned.length > 0 && (
@@ -163,7 +241,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
         </details>
       )}
 
-      {measurements && measurements.length > 0 && (
+      {measurements.length > 0 && (
         <section className="card">
           <h2>Messungen</h2>
           <div className="table-scroll">
@@ -222,19 +300,26 @@ export function Dashboard({ profile }: { profile: Profile }) {
   );
 }
 
-function Tile(props: { label: string; value: number | null; unit: string; change?: number }) {
+function Bullet(props: {
+  metric: Metric;
+  value: number | null;
+  on: boolean;
+  color: string;
+  onToggle: () => void;
+}) {
+  const { metric, value, on } = props;
   return (
-    <div className="tile">
-      <span className="muted">{props.label}</span>
-      <strong>
-        {formatNumber(props.value)} <small>{props.unit}</small>
-      </strong>
-      {props.change !== undefined && Math.abs(props.change) >= 0.05 && (
-        <span className="muted">
-          {props.change > 0 ? "+" : "−"}
-          {formatNumber(Math.abs(props.change))} {props.unit} im Zeitraum
-        </span>
-      )}
-    </div>
+    <button
+      className="bullet"
+      aria-pressed={on}
+      title={on ? `${metric.label} ausblenden` : `${metric.label} einblenden`}
+      onClick={props.onToggle}
+    >
+      <span className="circle" style={on ? { background: props.color } : undefined}>
+        {formatNumber(value, metric.digits)}
+        {metric.shortUnit && <sup className={metric.shortUnit.length > 2 ? "own-line" : undefined}>{metric.shortUnit}</sup>}
+      </span>
+      <span className="caption">{metric.label}</span>
+    </button>
   );
 }

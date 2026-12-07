@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { currentSession, describeError, getProfile, setUnauthorizedHandler, type Profile, type Session } from "./api";
 import { Link, navigate, usePath } from "./router";
 import { Dashboard } from "./pages/Dashboard";
@@ -44,21 +44,21 @@ export function App() {
 
   // Also when logged in: an invite link may be for someone else on this device.
   if (path === "/register") {
-    return <Register onRegistered={afterLogin} />;
+    return withHeader(<Register onRegistered={afterLogin} />);
   }
 
   switch (state.kind) {
     case "loading":
-      return <main className="narrow">Lade …</main>;
+      return withHeader(<main className="narrow">Lade …</main>);
     case "error":
-      return (
+      return withHeader(
         <main className="narrow">
           <p className="error">{state.message}</p>
           <button onClick={() => load()}>Nochmal versuchen</button>
-        </main>
+        </main>,
       );
     case "loggedOut":
-      return <Login onLogin={afterLogin} />;
+      return withHeader(<Login onLogin={afterLogin} />);
   }
 
   const { profile } = state;
@@ -80,23 +80,29 @@ export function App() {
     page = <Dashboard profile={profile} />;
   }
 
+  return withHeader(page, path);
+}
+
+/** The red bar of the old app, with the navigation once logged in. */
+function withHeader(page: ReactNode, path?: string) {
+  const link = (to: string, label: string) => (
+    <Link to={to} className={path === to ? "active" : undefined}>
+      {label}
+    </Link>
+  );
   return (
     <>
       <header>
         <Link to="/" className="brand">
           Phoehnlix
         </Link>
-        <nav>
-          <Link to="/" className={path === "/" ? "active" : undefined}>
-            Verlauf
-          </Link>
-          <Link to="/profile" className={path === "/profile" ? "active" : undefined}>
-            Profil
-          </Link>
-          <Link to="/settings" className={path === "/settings" ? "active" : undefined}>
-            Einstellungen
-          </Link>
-        </nav>
+        {path !== undefined && (
+          <nav>
+            {link("/", "Verlauf")}
+            {link("/profile", "Profil")}
+            {link("/settings", "Einstellungen")}
+          </nav>
+        )}
       </header>
       {page}
     </>

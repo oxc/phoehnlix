@@ -19,7 +19,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
 
   return (
     <main className="narrow">
-      <h1>Phoehnlix</h1>
+      <h1>Anmelden</h1>
       <p>Melde dich mit deinem Passkey an.</p>
       <button className="primary large" onClick={login} disabled={busy}>
         {busy ? "Anmelden …" : "Mit Passkey anmelden"}

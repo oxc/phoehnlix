@@ -6,9 +6,17 @@
   --grid: #ececea;
   --text-primary: #191919;
   --text-secondary: #666666;
+  --brand: #b52319;
   --accent: #257de0;
   --accent-text: #1b64be;
-  --series-1: #257de0;
+  /* Soehnle's hues, adjusted to pass the palette checks (see metrics.ts) */
+  --metric-weight: #c0103a;
+  --metric-bodyFatPercent: #c96a00;
+  --metric-bodyWaterPercent: #1a78c2;
+  --metric-muscleMassPercent: #b0209a;
+  --metric-bodyMassIndex: #6a8d00;
+  --metric-metabolicRate: #7a5cd6;
+  --on-metric: #ffffff;
   --error: #c62828;
   --success: #1b7a2e;
   --notice: #fff7e0;
@@ -30,7 +38,13 @@
     --text-secondary: #9c9c9c;
     --accent: #338ced;
     --accent-text: #6aabf1;
-    --series-1: #338ced;
+    --metric-weight: #ee4d66;
+    --metric-bodyFatPercent: #d98a26;
+    --metric-bodyWaterPercent: #4a9fe6;
+    --metric-muscleMassPercent: #d05ebc;
+    --metric-bodyMassIndex: #86ac1e;
+    --metric-metabolicRate: #9580ec;
+    --on-metric: #111111;
     --error: #ff6b6b;
     --success: #5fd47a;
     --notice: #2b2512;
@@ -45,26 +59,44 @@ body {
   margin: 0;
 }
 
+@font-face {
+  font-family: "Days One";
+  src: url("/fonts/days-one.woff2") format("woff2");
+  font-display: swap;
+}
+
+/* The old app's red app bar, in both color schemes */
 header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.5rem 1.5rem;
-  padding: 0.75rem 1rem;
-  background: var(--surface-1);
-  border-bottom: 1px solid var(--border);
+  gap: 0.25rem 1.5rem;
+  padding: 0.7rem 1rem;
+  background: var(--brand);
+  color: #fff;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 0.2);
 }
 
 header a {
-  color: var(--text-secondary);
+  color: rgb(255 255 255 / 0.8);
   text-decoration: none;
 }
 
+header a:hover {
+  color: #fff;
+}
+
 header .brand {
-  font-weight: 700;
-  font-size: 1.15rem;
-  color: var(--text-primary);
+  font-family: "Days One", system-ui, sans-serif;
+  font-size: 1.25rem;
+  text-transform: uppercase;
+  text-decoration: overline;
+  letter-spacing: 0.02em;
+  color: #fff;
 }
 
 header nav {
@@ -73,8 +105,11 @@ header nav {
 }
 
 header nav a.active {
-  color: var(--accent-text);
+  color: #fff;
   font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.35em;
+  text-decoration-thickness: 2px;
 }
 
 main {
@@ -224,44 +259,11 @@ input[type="radio"] {
 
 /* Dashboard */
 
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  gap: 0.75rem;
-}
 
-.tile {
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 0.75rem 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-}
 
-.tile strong {
-  font-size: 1.6rem;
-  font-variant-numeric: tabular-nums;
-}
 
-.tile small {
-  font-size: 0.9rem;
-  font-weight: normal;
-  color: var(--text-secondary);
-}
 
-.tile .muted {
-  font-size: 0.85rem;
-}
 
-.controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  justify-content: space-between;
-  margin-bottom: 1rem;
-}
 
 .segmented {
   display: flex;
@@ -326,14 +328,14 @@ input[type="radio"] {
 
 .chart .series-line {
   fill: none;
-  stroke: var(--series-1);
+  stroke: currentColor;
   stroke-width: 2;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
 
 .chart .series-dot {
-  fill: var(--series-1);
+  fill: currentColor;
   stroke: var(--surface-1);
   stroke-width: 2;
 }
@@ -361,6 +363,234 @@ input[type="radio"] {
 .tooltip strong {
   font-size: 1rem;
   font-variant-numeric: tabular-nums;
+}
+
+/* Dashboard graph card */
+
+.graph-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.graph-head h2 {
+  margin: 0;
+}
+
+.bullets {
+  display: flex;
+  justify-content: space-evenly;
+  gap: 0.25rem;
+  margin: 1rem 0;
+}
+
+.bullet {
+  --size: clamp(2.9rem, calc((100vw - 4rem) / 7), 4.6rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.bullet .circle {
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  align-content: center;
+  background: var(--grid);
+  color: var(--on-metric);
+  font-size: calc(var(--size) / 5 + 2px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  transition: background 0.15s;
+}
+
+.bullet[aria-pressed="false"] .circle {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.bullet sup {
+  font-size: 0.65em;
+  font-weight: 500;
+  position: relative;
+  top: -0.45em;
+}
+
+/* Long units (kcal) go on their own line, as in the old app. */
+.bullet sup.own-line {
+  flex-basis: 100%;
+  text-align: center;
+  top: 0;
+}
+
+.bullet:hover .circle {
+  filter: brightness(1.08);
+}
+
+.ranges {
+  margin-bottom: 0.75rem;
+}
+
+.graph-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+
+label.check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.chart .panel-title {
+  fill: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chart .panel-title .muted {
+  fill: var(--text-secondary);
+  font-weight: 400;
+}
+
+.chart .reading-dot {
+  fill: currentColor;
+  opacity: 0.28;
+}
+
+.chart .direct-label {
+  fill: var(--text-secondary);
+  font-size: 12px;
+}
+
+.chart .label-swatch {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.tooltip.multi {
+  transform: translateX(14px);
+  gap: 0.1rem;
+}
+
+.tooltip.multi.left {
+  transform: translateX(calc(-100% - 14px));
+}
+
+.tooltip.multi strong {
+  font-size: 0.9rem;
+}
+
+.tooltip table {
+  margin-top: 0.25rem;
+  font-size: 0.85rem;
+  width: auto;
+}
+
+.tooltip td {
+  border: none;
+  padding: 0.05rem 0.4rem 0.05rem 0;
+}
+
+.tooltip .swatch {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  margin-right: 0.35rem;
+}
+
+/* Nostalgia: the old app's gray graph area, Chart.js colors and tooltips, in both color schemes */
+
+.graph.nostalgia .ranges {
+  border: none;
+  border-radius: 0;
+  gap: 1px;
+  margin-bottom: 0;
+}
+
+.graph.nostalgia .ranges button {
+  flex: 1 1 0;
+  background: #a6a6a6;
+  color: #fff;
+}
+
+.graph.nostalgia .ranges button[aria-pressed="true"] {
+  background: #626262;
+}
+
+.nostalgia-chart {
+  background: #e6e6e6;
+  color: #666;
+  font-family: Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+.nostalgia-chart.chart-empty {
+  height: 320px;
+}
+
+.nostalgia-chart .n-grid {
+  stroke: rgb(0 0 0 / 0.1);
+  stroke-width: 1;
+}
+
+.nostalgia-chart .n-tick {
+  fill: #666;
+  font-size: 12px;
+}
+
+.nostalgia-chart .n-line {
+  fill: none;
+  stroke-width: 2;
+}
+
+.n-tooltip {
+  position: absolute;
+  transform: translateX(12px);
+  pointer-events: none;
+  background: rgb(0 0 0 / 0.8);
+  color: #fff;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.n-tooltip.left {
+  transform: translateX(calc(-100% - 12px));
+}
+
+.n-tooltip strong {
+  display: block;
+}
+
+.n-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  border: 1px solid #fff;
 }
 
 .table-scroll {
@@ -453,9 +683,8 @@ button.show-all {
 
 /* Phones: one row per control, scrollable if it does not fit. */
 @media (max-width: 40rem) {
-  .controls {
-    flex-direction: column;
-    flex-wrap: nowrap;
+  header {
+    justify-content: center;
   }
 
   .segmented button {
