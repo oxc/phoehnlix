@@ -18,3 +18,7 @@ CREATE TABLE IF NOT EXISTS Passkeys (id INTEGER PRIMARY KEY AUTOINCREMENT, user_
 -- Tokens are stored as SHA-256 hashes, so a database copy does not contain usable logins.
 CREATE TABLE IF NOT EXISTS Sessions (token_hash BLOB NOT NULL PRIMARY KEY, user_id INT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, CONSTRAINT fk_Sessions_user_id FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS Invites (token_hash BLOB NOT NULL PRIMARY KEY, user_id INT NOT NULL, expires_at TEXT NOT NULL, CONSTRAINT fk_Invites_user_id FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE CASCADE);
+-- Web Push: the server's VAPID key pair (one row, created on first start), and the devices
+-- that asked to be notified about new readings. Keys are base64url as the browser sends them.
+CREATE TABLE IF NOT EXISTS PushKey (id INTEGER PRIMARY KEY CHECK (id = 1), private_key BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS PushSubscriptions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INT NOT NULL, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, CONSTRAINT fk_PushSubscriptions_user_id FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE CASCADE);

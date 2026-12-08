@@ -16,15 +16,23 @@ use chrono::Utc;
 
 use crate::db::{Db, InsertOutcome};
 use crate::protocol::{self, Request};
+use crate::push::SharedPush;
 
-pub fn router(db: Db) -> Router {
+#[derive(Clone)]
+struct BridgeState {
+    db: Db,
+    /// None in tests that do not care about notifications.
+    push: Option<SharedPush>,
+}
+
+pub fn router(db: Db, push: Option<SharedPush>) -> Router {
     Router::new()
         .route("/devicedataservice/dataservice", get(dataservice))
-        .with_state(db)
+        .with_state(BridgeState { db, push })
 }
 
 async fn dataservice(
-    State(db): State<Db>,
+    State(BridgeState { db, push }): State<BridgeState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let Some(data) = query.get("data") else {
@@ -48,6 +56,9 @@ async fn dataservice(
                     weight = measurement.weight,
                     "stored measurement"
                 );
+                if let Some(push) = &push {
+                    push.spawn_notify(id);
+                }
             }
             Ok(InsertOutcome::Duplicate) => {
                 tracing::warn!(?measurement, "ignoring duplicate measurement");

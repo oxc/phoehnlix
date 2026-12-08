@@ -9,15 +9,19 @@ use axum::response::{IntoResponse, Response};
 
 use crate::auth::SharedAuth;
 use crate::db::Db;
+use crate::push::SharedPush;
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: Db,
     pub auth: SharedAuth,
+    pub push: SharedPush,
 }
 
 pub fn router(state: AppState) -> Router {
-    let api = crate::api::routes().merge(crate::auth::routes());
+    let api = crate::api::routes()
+        .merge(crate::auth::routes())
+        .merge(crate::push::routes());
     Router::new()
         .nest("/api", api)
         .fallback(crate::web::serve)

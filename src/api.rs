@@ -123,10 +123,10 @@ pub struct MeasurementJson {
     pub implausible: bool,
 }
 
-const MEASUREMENT_COLUMNS: &str = "id, \"timestamp\", weight, body_fat, body_water, muscle_mass, bmi, metabolic_rate, imp50, imp5";
+pub(crate) const MEASUREMENT_COLUMNS: &str = "id, \"timestamp\", weight, body_fat, body_water, muscle_mass, bmi, metabolic_rate, imp50, imp5";
 
 impl MeasurementJson {
-    fn from_row(row: &SqliteRow) -> Result<Self> {
+    pub(crate) fn from_row(row: &SqliteRow) -> Result<Self> {
         let body_fat_percent = row.try_get("body_fat")?;
         let body_water_percent = row.try_get("body_water")?;
         Ok(MeasurementJson {

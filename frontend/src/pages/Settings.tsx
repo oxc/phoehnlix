@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { deletePasskey, describeError, getPasskeys, logout, registerPasskey, type Passkey } from "../api";
 import { formatDate } from "../format";
+import { currentSubscription, disablePush, enablePush, pushSupport, resyncPush, sendTestPush } from "../push";
 
 /** A guess for the passkey's name, e.g. "iPhone" or "Windows". */
 export function defaultPasskeyName(): string {
@@ -92,11 +93,15 @@ export function Settings({ onLogout }: { onLogout: () => void }) {
         {error && <p className="error">{error}</p>}
       </section>
 
+      <Notifications />
+
       <section className="card">
         <h2>Abmelden</h2>
-        <p>Meldet dich auf diesem Gerät ab. Dein Passkey bleibt erhalten.</p>
+        <p>Meldet dich auf diesem Gerät ab. Dein Passkey bleibt erhalten, Benachrichtigungen werden abgeschaltet.</p>
         <button
           onClick={async () => {
+            // Notifications are for the logged-in user; stop them on this device.
+            await disablePush().catch(() => {});
             await logout().catch(() => {});
             onLogout();
           }}
@@ -105,5 +110,90 @@ export function Settings({ onLogout }: { onLogout: () => void }) {
         </button>
       </section>
     </main>
+  );
+}
+
+/** The toggle for push notifications about new readings, for this device. */
+function Notifications() {
+  const support = pushSupport();
+  const [subscription, setSubscription] = useState<PushSubscription | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const denied = support === "supported" && Notification.permission === "denied";
+
+  useEffect(() => {
+    if (support !== "supported") return;
+    currentSubscription()
+      .then((s) => {
+        setSubscription(s);
+        // The server may not know it (yet), e.g. after logging in as someone else.
+        if (s) resyncPush(s).catch(() => {});
+      })
+      .catch((e) => setError(describeError(e)));
+  }, [support]);
+
+  const run = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setSubscription(await currentSubscription().catch(() => null));
+      setBusy(false);
+    }
+  };
+
+  const toggle = (on: boolean) =>
+    run(async () => {
+      if (!on) return disablePush();
+      if (!(await enablePush())) setError("Benachrichtigungen wurden im Browser nicht erlaubt.");
+    });
+
+  return (
+    <section className="card">
+      <h2>Benachrichtigungen</h2>
+      {support === "supported" ? (
+        <>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!subscription}
+              disabled={busy || subscription === undefined || (denied && !subscription)}
+              onChange={(e) => toggle(e.target.checked)}
+            />
+            Auf diesem Gerät über neue Messungen benachrichtigen
+          </label>
+          {denied && !subscription && (
+            <p className="hint">Benachrichtigungen sind für diese Seite in den Browser-Einstellungen blockiert.</p>
+          )}
+          {subscription && (
+            <p className="push-test">
+              <button
+                disabled={busy}
+                onClick={() => run(async () => {
+                  await sendTestPush(subscription);
+                  setInfo("Gesendet: die letzte Messung sollte gleich erscheinen.");
+                })}
+              >
+                Testbenachrichtigung senden
+              </button>
+            </p>
+          )}
+        </>
+      ) : support === "homeScreen" ? (
+        <p className="hint">
+          Auf iPhone und iPad gibt es Benachrichtigungen nur für Apps auf dem Home-Bildschirm: in Safari über
+          „Teilen“ → „Zum Home-Bildschirm“ hinzufügen, Phoehnlix dort öffnen und hier einschalten.
+        </p>
+      ) : (
+        <p className="hint">Dieser Browser unterstützt keine Benachrichtigungen.</p>
+      )}
+      {info && <p className="success">{info}</p>}
+      {error && <p className="error">{error}</p>}
+    </section>
   );
 }

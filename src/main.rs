@@ -6,6 +6,7 @@ use phoehnlix::app::AppState;
 use phoehnlix::auth::{Auth, create_invite};
 use phoehnlix::config::Config;
 use phoehnlix::db::Db;
+use phoehnlix::push::Push;
 use sqlx::Row;
 use tracing_subscriber::EnvFilter;
 
@@ -54,9 +55,11 @@ async fn main() -> Result<()> {
 }
 
 async fn serve(config: Config, db: Db) -> Result<()> {
+    let push = Push::new(db.clone(), &config.public_url).await?;
     let state = AppState {
         db: db.clone(),
         auth: Arc::new(Auth::new(&config.public_url()?)?),
+        push: push.clone(),
     };
     let bridge = tokio::net::TcpListener::bind(config.bridge_listen)
         .await
@@ -81,7 +84,8 @@ async fn serve(config: Config, db: Db) -> Result<()> {
         }
     };
     tokio::try_join!(
-        axum::serve(bridge, phoehnlix::bridge::router(db)).with_graceful_shutdown(shutdown()),
+        axum::serve(bridge, phoehnlix::bridge::router(db, Some(push)))
+            .with_graceful_shutdown(shutdown()),
         axum::serve(app, phoehnlix::app::router(state)).with_graceful_shutdown(shutdown()),
     )?;
     Ok(())

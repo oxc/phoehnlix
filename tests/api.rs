@@ -28,9 +28,13 @@ async fn app() -> TestApp {
         .await
         .unwrap();
     let auth = Auth::new(&Url::parse("https://phoehnlix.example.org").unwrap()).unwrap();
+    let push = phoehnlix::push::Push::new(db.clone(), "https://phoehnlix.example.org")
+        .await
+        .unwrap();
     let router = phoehnlix::app::router(AppState {
         db: db.clone(),
         auth: Arc::new(auth),
+        push,
     });
     TestApp {
         router,
@@ -481,4 +485,92 @@ async fn serves_frontend_with_spa_fallback() {
     let response = get("/api/nothing-here").await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+}
+
+#[tokio::test]
+async fn push_subscriptions() {
+    use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
+    let app = app().await;
+    let (user_id, cookie) = app.login().await;
+    let cookie = Some(cookie.as_str());
+
+    let (status, _, body) = app.call("GET", "/api/push/key", cookie, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let key = BASE64_URL_SAFE_NO_PAD
+        .decode(body["publicKey"].as_str().unwrap())
+        .unwrap();
+    assert_eq!((key.len(), key[0]), (65, 4), "uncompressed P-256 point");
+
+    // A real browser key (from web-push-native's tests) and a 16-byte secret.
+    let keys = json!({
+        "p256dh": "BLn9b-VR0ca83knDNZ32dCHGyjJp-1riX9ZTN40MqV8K_LpQmLqxC_DoHvqvFXO_nGdAB4W9dogZb_sM-uV4JbY",
+        "auth": "_ordMnz7uTCmrpBTeUV4Bw"
+    });
+    let endpoint = "https://fcm.googleapis.com/fcm/send/abc";
+    let subscription = json!({ "endpoint": endpoint, "expirationTime": null, "keys": keys });
+    for _ in 0..2 {
+        let (status, _, _) = app
+            .call(
+                "POST",
+                "/api/push/subscriptions",
+                cookie,
+                Some(subscription.clone()),
+            )
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "subscribing again is fine");
+    }
+    let owner: i64 = sqlx::query_scalar("SELECT user_id FROM PushSubscriptions")
+        .fetch_one(app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(owner, user_id);
+
+    // Only known push services, so the server cannot be pointed into the LAN.
+    let lan = json!({ "endpoint": "https://192.168.10.1/", "keys": keys });
+    let (status, _, _) = app
+        .call("POST", "/api/push/subscriptions", cookie, Some(lan))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let bad_keys = json!({ "endpoint": endpoint, "keys": { "p256dh": "AAAA", "auth": "AAAA" } });
+    let (status, _, _) = app
+        .call("POST", "/api/push/subscriptions", cookie, Some(bad_keys))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // No reading yet to send as a test.
+    let (status, _, _) = app
+        .call(
+            "POST",
+            "/api/push/test",
+            cookie,
+            Some(json!({ "endpoint": endpoint })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Someone else cannot remove it.
+    let (_, other) = app.login().await;
+    let (status, _, _) = app
+        .call(
+            "DELETE",
+            "/api/push/subscriptions",
+            Some(other.as_str()),
+            Some(json!({ "endpoint": endpoint })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = app
+        .call(
+            "DELETE",
+            "/api/push/subscriptions",
+            cookie,
+            Some(json!({ "endpoint": endpoint })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM PushSubscriptions")
+        .fetch_one(app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }

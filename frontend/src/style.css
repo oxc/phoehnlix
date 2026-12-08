@@ -537,6 +537,10 @@ span.implausible {
   font-size: 0.85rem;
 }
 
+.push-test {
+  margin: 0.75rem 0 0;
+}
+
 label.check {
   display: inline-flex;
   flex-direction: row;

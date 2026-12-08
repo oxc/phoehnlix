@@ -17,6 +17,11 @@ struct Server {
 }
 
 async fn start() -> Server {
+    start_with(false).await
+}
+
+/// With `push`, new readings are sent as push notifications.
+async fn start_with(push: bool) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let url = format!("sqlite://{}", dir.path().join("test.sqlite").display());
     let db = Db::connect(&url, FixedOffset::east_opt(0).unwrap())
@@ -24,7 +29,16 @@ async fn start() -> Server {
         .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let router = phoehnlix::bridge::router(db.clone());
+    let push = if push {
+        Some(
+            phoehnlix::push::Push::new(db.clone(), "https://phoehnlix.example.org")
+                .await
+                .unwrap(),
+        )
+    } else {
+        None
+    };
+    let router = phoehnlix::bridge::router(db.clone(), push);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     Server {
         addr,
@@ -128,4 +142,118 @@ async fn registration_is_acknowledged_without_storing() {
         .await
         .unwrap();
     assert_eq!(count, 0);
+}
+
+/// A push service on localhost: subscription "gone" answers 410, the others 201.
+async fn fake_push_service() -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<(String, axum::http::HeaderMap, Vec<u8>)>,
+) {
+    use axum::extract::Path;
+    use axum::http::{HeaderMap, StatusCode};
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let router = axum::Router::new().route(
+        "/push/{name}",
+        axum::routing::post(
+            move |Path(name): Path<String>, headers: HeaderMap, body: axum::body::Bytes| {
+                let tx = tx.clone();
+                async move {
+                    let status = if name == "gone" {
+                        StatusCode::GONE
+                    } else {
+                        StatusCode::CREATED
+                    };
+                    tx.send((name, headers, body.to_vec())).unwrap();
+                    status
+                }
+            },
+        ),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/push", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (url, rx)
+}
+
+#[tokio::test]
+async fn new_reading_is_pushed_to_its_owner() {
+    use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
+    use web_push_native::p256::SecretKey;
+    use web_push_native::p256::elliptic_curve::Generate;
+    use web_push_native::p256::elliptic_curve::sec1::ToSec1Point;
+
+    let server = start_with(true).await;
+    let pool = server.db.pool();
+    let (push_url, mut received) = fake_push_service().await;
+    // The browser's side of the encryption.
+    let browser_key = SecretKey::generate();
+    let browser_auth = [7u8; 16];
+    let p256dh = BASE64_URL_SAFE_NO_PAD.encode(browser_key.public_key().to_sec1_point(false));
+    let auth = BASE64_URL_SAFE_NO_PAD.encode(browser_auth);
+    sqlx::raw_sql(
+        "INSERT INTO Users (id) VALUES (1), (2);
+         INSERT INTO Profiles (user_id, name, sex, birthday, height, activity_level)
+           VALUES (1, 'A', 0, '1984-09-14', 191, 2), (2, 'B', 1, '1985-06-17', 168, 2);
+         INSERT INTO Scales (id, serial) VALUES (1, X'e4e40906737c9e020200d9c9');
+         INSERT INTO ProfileScales (profile_id, scale_id) VALUES (1, 1), (2, 1);
+         INSERT INTO Measurements (scale_id, \"timestamp\", weight, profile_id)
+           VALUES (1, '2020-03-01 08:00:00', 91.0, 1), (1, '2020-03-02 08:00:00', 65.0, 2);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    for (user, name) in [(1, "phone"), (1, "gone"), (2, "other")] {
+        sqlx::query(
+            "INSERT INTO PushSubscriptions (user_id, endpoint, p256dh, auth, created_at) \
+             VALUES (?, ?, ?, ?, '2026-12-08 00:00:00.000')",
+        )
+        .bind(user)
+        .bind(format!("{push_url}/{name}"))
+        .bind(&p256dh)
+        .bind(&auth)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    let (_, body) = raw(&server, &absolute_form(MEASUREMENT)).await;
+    assert_eq!(body, ACK);
+
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        let (name, headers, body) =
+            tokio::time::timeout(std::time::Duration::from_secs(10), received.recv())
+                .await
+                .expect("push sent")
+                .unwrap();
+        assert_eq!(headers["content-encoding"], "aes128gcm");
+        assert_eq!(headers["ttl"], "86400");
+        assert!(
+            headers["authorization"]
+                .to_str()
+                .unwrap()
+                .starts_with("vapid t=")
+        );
+        let plain = web_push_native::decrypt(body, &browser_key, &browser_auth).unwrap();
+        let message: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        assert_eq!(message["kind"], "measurement");
+        assert_eq!(message["measurement"]["weight"], 91.4);
+        assert_eq!(message["previousWeight"], 91.0);
+        assert!(message["measurement"]["bodyFatPercent"].is_number());
+        names.push(name);
+    }
+    names.sort();
+    assert_eq!(names, ["gone", "phone"], "only the owner's devices");
+
+    // The push service said the "gone" subscription no longer exists.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let endpoints: Vec<String> =
+        sqlx::query_scalar("SELECT endpoint FROM PushSubscriptions ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        endpoints,
+        [format!("{push_url}/phone"), format!("{push_url}/other")]
+    );
 }
